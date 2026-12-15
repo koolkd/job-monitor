@@ -60,32 +60,40 @@ class RateLimited(Exception):
 # ---------- FILTERS (regex, word-boundary aware) ----------
 ROLE_REGEX = re.compile(
     r"software\s+(engineer|developer|development\s+engineer)|\bsde\b|\bswe\b|"
-    r"back-?end|full[\s-]?stack|\bpython\b|\bdjango\b|"
-    r"\b(ai|ml|genai|llm)\b|machine\s+learning|generative\s+ai|agentic|\brag\b|"
-    r"data\s+(analyst|engineer|scientist)|\bdatabricks\b|member\s+of\s+technical\s+staff|"
-    r"platform\s+engineer|applied\s+(scientist|engineer)|research\s+engineer|"
-    r"\bsre\b|site\s+reliability",
+    r"back-?end|full[\s-]?stack|\bjava\b|spring\s*boot|\bj2ee\b|"
+    r"microservices?|distributed\s+systems?|"
+    r"member\s+of\s+technical\s+staff|platform\s+engineer|product\s+engineer|"
+    r"application\s+(engineer|developer)|api\s+(engineer|developer)|"
+    r"ai\s+(software\s+)?(engineer|developer)|\b(genai|llm)\b|generative\s+ai|agentic",
     re.I,
 )
 EXCLUDE_REGEX = re.compile(
     r"\b(sales|account\s+executive|marketing|recruit\w*|counsel|legal|payroll|"
-    r"customer\s+success|solutions?\s+(architect|consultant))\b",
+    r"customer\s+success|solutions?\s+(architect|consultant)|"
+    r"front-?end|ui\s+engineer|ios|android|mobile|flutter|swift|"
+    r"embedded|firmware|hardware|silicon|asic|vlsi|rtl|bios|kernel|"
+    r"qa|sdet|quality\s+assurance|in\s+test|test\s+automation|"
+    r"data\s+analyst|data\s+scientist|business\s+analyst|"
+    r"support\s+engineer|technical\s+support|customer\s+support|"
+    r"salesforce\s+(developer|admin)|sap|mainframe|cobol|"
+    r"ruby|php|wordpress|drupal|sharepoint|power\s*bi|tableau)\b|"
+    r"(?<!\w)\.net\b",
     re.I,
 )
 # Titles that signal fresher / entry level
 JUNIOR_TITLE = re.compile(
     r"\b(intern|internship|trainee|graduate|fresher|apprentice|junior|entry[\s-]level|"
     r"new\s+grad|campus)\b", re.I)
-# Titles that signal very senior roles (remove "sr" if you want to see "Sr." roles)
+# Titles that signal very senior roles ("Senior"/"Sr." allowed; filtered by MAX_YEARS)
 TOO_SENIOR_TITLE = re.compile(
     r"\b(principal|distinguished|director|vice\s+president|vp|head\s+of|fellow|"
-    r"lead|manager|architect|sr)\b|"
-    r"\bstaff\s+(software|engineer|data|backend|machine|ai|ml)", re.I)
+    r"lead|manager|architect)\b|"
+    r"\bstaff\s+(software|engineer|data|backend|java|platform|machine|ai|ml)", re.I)
 
 # NOTE: "remote" is intentionally NOT here: it matches "Remote - US", "Remote - Germany", etc.
 # Roles like "Remote - India" are still caught by "india".
 LOCATION_REGEX = re.compile(
-    r"\b(india|bengaluru|bangalore|hyderabad|pune|gurugram|gurgaon|chennai|noida|mumbai|delhi)\b",
+    r"\b(india|bengaluru|bangalore|hyderabad|pune|gurugram|gurgaon|chennai|noida|mumbai|navi\s+mumbai|delhi|ncr)\b",
     re.I,
 )
 MULTI_LOCATION = re.compile(r"^\d+\s+locations?$", re.I)  # Workday shows "3 Locations"
