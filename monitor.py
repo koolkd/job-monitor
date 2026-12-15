@@ -23,12 +23,12 @@ MAX_ALERTS_PER_RUN = 25      # leftovers are sent on the next run (avoids Telegr
 MAX_RETRIES = 3              # give up on a job whose description keeps failing to load
 FAIL_ALERT_AFTER = 3         # Telegram alert when a source fails this many runs in a row
 PRUNE_AFTER_DAYS = 45        # forget job IDs not seen in any successful fetch for this long
-WORKDAY_MAX_JOBS = 200       # max postings read per Workday company (20 per page)
-RUN_BUDGET_SECONDS = 420     # after this, no new job-description downloads (rest wait for next run)
-WORKDAY_BUDGET_SECONDS = 150 # max time spent listing Workday companies per run
-WORKDAY_PER_RUN = 6          # Workday companies fetched per run (oldest first, round-robin). Workday
+WORKDAY_MAX_JOBS = 60        # max postings read per Workday query (20 per page)
+RUN_BUDGET_SECONDS = 360     # after this, no new job-description downloads (rest wait for next run)
+WORKDAY_BUDGET_SECONDS = 120 # max time spent listing Workday companies per run
+WORKDAY_PER_RUN = 10         # Workday companies fetched per run (oldest first, round-robin). Workday
                              # rate-limits GitHub's shared IPs, so we spread the load across runs.
-WORKDAY_DELAY = 2.5          # seconds between Workday requests
+WORKDAY_DELAY = 2.0          # seconds between Workday requests
 BACKFILL_EXISTING = True     # True: alert for matching roles that ALREADY exist when a company is
                              # first seen. False: silently record them, alert only on new postings.
 MAX_DESC_FETCHES_PER_RUN = 150  # cap on description downloads per run; the rest wait for the next run
@@ -58,28 +58,65 @@ class RateLimited(Exception):
     """The site answered 429 repeatedly. Not a real failure: try again next run."""
 
 # ---------- FILTERS (regex, word-boundary aware) ----------
+# Stage 1 (title): Backend, Full-Stack, Java/Spring, or general SWE/SDE.
+# Every matched job MUST ALSO pass Stage 2 (matches_java_stack) on its description.
 ROLE_REGEX = re.compile(
+    r"\bjava\b|spring\s*boot|\bspring\b|\bj2ee\b|jakarta\s+ee|"
+    r"back-?end|full[\s-]?stack|microservices?|"
     r"software\s+(engineer|developer|development\s+engineer)|\bsde\b|\bswe\b|"
-    r"back-?end|full[\s-]?stack|\bjava\b|spring\s*boot|\bj2ee\b|"
-    r"microservices?|distributed\s+systems?|"
-    r"member\s+of\s+technical\s+staff|platform\s+engineer|product\s+engineer|"
-    r"application\s+(engineer|developer)|api\s+(engineer|developer)|"
-    r"ai\s+(software\s+)?(engineer|developer)|\b(genai|llm)\b|generative\s+ai|agentic",
+    r"application\s+(engineer|developer)|api\s+(engineer|developer)",
     re.I,
 )
 EXCLUDE_REGEX = re.compile(
     r"\b(sales|account\s+executive|marketing|recruit\w*|counsel|legal|payroll|"
     r"customer\s+success|solutions?\s+(architect|consultant)|"
-    r"front-?end|ui\s+engineer|ios|android|mobile|flutter|swift|"
-    r"embedded|firmware|hardware|silicon|asic|vlsi|rtl|bios|kernel|"
-    r"qa|sdet|quality\s+assurance|in\s+test|test\s+automation|"
-    r"data\s+analyst|data\s+scientist|business\s+analyst|"
-    r"support\s+engineer|technical\s+support|customer\s+support|"
-    r"salesforce\s+(developer|admin)|sap|mainframe|cobol|"
-    r"ruby|php|wordpress|drupal|sharepoint|power\s*bi|tableau)\b|"
+    r"front-?end|ui\s+(engineer|developer)|ux\b|ios|android|mobile|flutter|swift|react\s+native|"
+    r"embedded|firmware|hardware|silicon|asic|vlsi|rtl|bios|kernel|driver|fpga|"
+    r"qa|sdet|quality\s+assurance|in\s+test|test\s+automation|testing|automation\s+tester|"
+    r"data\s+(analyst|scientist|engineer|platform)|business\s+analyst|analytics|bi\s+engineer|etl\b|"
+    r"machine\s+learning|\bml\b|mlops|ai\s+(research|scientist|trainer)|nlp\b|computer\s+vision|"
+    r"sre|site\s+reliability|devops|devsecops|cloud\s+ops|infra(structure)?|release\s+engineer|build\s+engineer|"
+    r"security\s+(engineer|analyst)|appsec|infosec|network\s+engineer|system\s+admin|sysadmin|"
+    r"support\s+engineer|technical\s+support|production\s+support|application\s+support|customer\s+support|l[123]\s+support|"
+    r"salesforce|sap\b|abap|servicenow|workday\s+(consultant|developer|analyst)|peoplesoft|siebel|mulesoft|pega|guidewire|mainframe|cobol|"
+    r"ruby|rails|php|laravel|wordpress|drupal|sharepoint|power\s*bi|tableau|oracle\s+apps|dba|database\s+admin\w*)\b|"
     r"(?<!\w)\.net\b",
     re.I,
 )
+JAVA_TITLE_REGEX = re.compile(r"\b(java|spring\s*boot|spring|j2ee|jakarta\s+ee)\b", re.I)
+NON_JAVA_LANG_TITLE = re.compile(
+    r"\b(python|django|flask|fastapi|golang|go\s+developer|go\s+engineer|"
+    r"rust|scala|elixir|perl|c#|csharp|node\.?js|typescript|angular\s+(developer|engineer)|"
+    r"react\s+(developer|engineer)|vue\.?js|kotlin)\b|(?:^|[\s(/,-])c\+\+(?:$|[\s)/,-])",
+    re.I,
+)
+JAVA_ECOSYSTEM_REGEX = re.compile(
+    r"spring\s*boot|spring\s+(framework|mvc|security|cloud|data|batch|webflux)|"
+    r"\b(j2ee|jakarta\s+ee|hibernate|jpa|maven|gradle|quarkus|micronaut|dropwizard|struts|servlet)\b|"
+    r"\bjava\s*(8|11|17|21)\b|\bcore\s+java\b|"
+    r"\bjava\s+(back-?end|full[\s-]?stack|developer|engineer|microservices?)\b",
+    re.I,
+)
+JAVA_WORD_REGEX = re.compile(r"\bjava\b", re.I)
+BACKEND_SIGNAL_REGEX = re.compile(
+    r"\b(microservices?|rest(ful)?\s*apis?|distributed\s+systems?|spring|kafka|redis|"
+    r"postgresql|mysql|sql|back-?end|full[\s-]?stack)\b",
+    re.I,
+)
+STACK_TAG_PATTERNS = [
+    ("Java", re.compile(r"\bjava\b", re.I)),
+    ("Spring Boot", re.compile(r"spring\s*boot", re.I)),
+    ("Spring", re.compile(r"\bspring\s+(framework|mvc|security|cloud|data)\b", re.I)),
+    ("Microservices", re.compile(r"\bmicroservices?\b", re.I)),
+    ("Hibernate/JPA", re.compile(r"\b(hibernate|jpa)\b", re.I)),
+    ("Kafka", re.compile(r"\bkafka\b", re.I)),
+    ("Redis", re.compile(r"\bredis\b", re.I)),
+    ("REST API", re.compile(r"\brest(ful)?\s*apis?\b", re.I)),
+    ("React", re.compile(r"\breact(\.?js)?\b", re.I)),
+    ("Angular", re.compile(r"\bangular\b", re.I)),
+    ("PostgreSQL/MySQL", re.compile(r"\b(postgresql|postgres|mysql)\b", re.I)),
+    ("Docker/K8s", re.compile(r"\b(docker|kubernetes|k8s)\b", re.I)),
+]
 # Titles that signal fresher / entry level
 JUNIOR_TITLE = re.compile(
     r"\b(intern|internship|trainee|graduate|fresher|apprentice|junior|entry[\s-]level|"
@@ -96,6 +133,8 @@ LOCATION_REGEX = re.compile(
     r"\b(india|bengaluru|bangalore|hyderabad|pune|gurugram|gurgaon|chennai|noida|mumbai|navi\s+mumbai|delhi|ncr)\b",
     re.I,
 )
+PUNE_REGEX = re.compile(r"\bpune\b", re.I)
+INDIA_ELIGIBLE_REMOTE = re.compile(r"\b(india|worldwide|anywhere|global|apac|asia)\b", re.I)
 MULTI_LOCATION = re.compile(r"^\d+\s+locations?$", re.I)  # Workday shows "3 Locations"
 
 # ---------- COMPANY CONFIGS (slug -> display name) ----------
@@ -126,6 +165,15 @@ GREENHOUSE = {
     "cleoindia": "Cleo",
     "superapp": "SuperApp",
     "coursera": "Coursera",
+    # Pune service, product & startup additions
+    "capco": "Capco",
+    "connectwise": "ConnectWise",
+    "pubmatic": "PubMatic",
+    "druva": "Druva",
+    "highradius": "HighRadius",
+    "toast": "Toast",
+    "conga": "Conga",
+    "yugabyte": "YugabyteDB",
 }
 LEVER = {
     "cred": "CRED",
@@ -134,6 +182,8 @@ LEVER = {
     "hevodata": "Hevo Data",
     "paytm": "Paytm",
     "fampay": "FamPay",
+    # Pune startup/unicorn addition
+    "mindtickle": "Mindtickle",
 }
 ASHBY = {
     "openai": "OpenAI",
@@ -147,6 +197,9 @@ ASHBY = {
     "harvey": "Harvey",
     "supa": "Supa",
     "overview": "Overview",
+    # Java/Spring Boot India startups
+    "oscilar": "Oscilar",
+    "sophos": "Sophos",
 }
 SMARTRECRUITERS = {
     "SWIGGY": "Swiggy",
@@ -156,6 +209,10 @@ SMARTRECRUITERS = {
     "cars24": "Cars24",
     "PHONEPELIMITED": "PhonePe",
     "BoschGroup": "Bosch",
+    # Pune/India product & enterprise additions
+    "NielsenIQ": "NielsenIQ",
+    "Experian": "Experian",
+    "AveryDennison": "Avery Dennison",
 }
 # (Display Name, host, tenant, site_name)
 WORKDAY = [
@@ -176,6 +233,36 @@ WORKDAY = [
     ("Accenture", "accenture.wd103.myworkdayjobs.com", "accenture", "AccentureCareers"),
     ("Visa", "visa.wd5.myworkdayjobs.com", "visa", "Visa"),
     ("Morgan Stanley", "ms.wd5.myworkdayjobs.com", "ms", "private"),
+    # Verified Pune service-based, banking GCC & product additions
+    ("Citi", "citi.wd5.myworkdayjobs.com", "citi", "2"),
+    ("Barclays", "barclays.wd3.myworkdayjobs.com", "barclays", "External_Career_Site_Barclays"),
+    ("Deutsche Bank", "db.wd3.myworkdayjobs.com", "db", "DBWebsite"),
+    ("Northern Trust", "ntrs.wd1.myworkdayjobs.com", "ntrs", "northerntrust"),
+    ("FIS", "fis.wd5.myworkdayjobs.com", "fis", "SearchJobs"),
+    ("PTC", "ptc.wd1.myworkdayjobs.com", "ptc", "PTC"),
+    ("Cadence", "cadence.wd1.myworkdayjobs.com", "cadence", "External_Careers"),
+    ("GlobalLogic", "hitachi.wd1.myworkdayjobs.com", "hitachi", "hitachi"),
+    ("PwC", "pwc.wd3.myworkdayjobs.com", "pwc", "Global_Experienced_Careers"),
+    ("Fiserv", "fiserv.wd5.myworkdayjobs.com", "fiserv", "EXT"),
+    ("HPE", "hpe.wd5.myworkdayjobs.com", "hpe", "Jobsathpe"),
+    ("CrowdStrike", "crowdstrike.wd5.myworkdayjobs.com", "crowdstrike", "crowdstrikecareers"),
+    ("State Street", "statestreet.wd1.myworkdayjobs.com", "statestreet", "Global"),
+    ("Broadcom", "broadcom.wd1.myworkdayjobs.com", "broadcom", "External_Career"),
+    ("Avalara", "avalara.wd1.myworkdayjobs.com", "avalara", "Avalara_Careers"),
+    ("Red Hat", "redhat.wd5.myworkdayjobs.com", "redhat", "jobs"),
+    ("F5", "ffive.wd5.myworkdayjobs.com", "ffive", "f5jobs"),
+    ("HP", "hp.wd5.myworkdayjobs.com", "hp", "ExternalCareerSite"),
+]
+# (slug, Display Name, host, site_number)
+ORACLE_HCM = [
+    ("jpmc", "JPMorgan Chase", "jpmc.fa.oraclecloud.com", "CX_1001"),
+    ("oracle", "Oracle", "eeho.fa.us2.oraclecloud.com", "CX_45001"),
+    ("bnym", "BNY Mellon", "eofe.fa.us2.oraclecloud.com", "CX_1001"),
+]
+# (slug, Display Name, base_url)
+SUCCESSFACTORS = [
+    ("capgemini", "Capgemini", "https://careers.capgemini.com"),
+    ("ey", "EY", "https://careers.ey.com"),
 ]
 
 
@@ -188,6 +275,7 @@ def redact(text: str) -> str:
 # ---------- TEXT HELPERS ----------
 def to_text(raw: str) -> str:
     s = html.unescape(raw or "")
+    s = re.sub(r"<(script|style)\b[^>]*>.*?</\1>", " ", s, flags=re.I | re.S)
     s = re.sub(r"<[^>]+>", " ", s)
     s = html.unescape(s)
     return re.sub(r"\s+", " ", s).strip()
@@ -195,9 +283,9 @@ def to_text(raw: str) -> str:
 
 _NUM_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
               "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
-_WORD_RE = re.compile(r"\b(" + "|".join(_NUM_WORDS) + r")\b(?=[\s-]*(?:\+|plus)?[\s-]*(?:years?|yrs?)\b)", re.I)
+_WORD_RE = re.compile(r"\b(" + "|".join(_NUM_WORDS) + r")\b(?=[\s-]*(?:\+|plus)?[\s-]*(?:years?|yrs?|yoe)\b)", re.I)
 _EXP_RE = re.compile(
-    r"(?<!\d)(\d{1,2})\s*(?:\+|plus)?\s*(?:(?:-|–|—|to)\s*(\d{1,2}))?\s*\+?\s*(?:years?|yrs?)\b",
+    r"(?<!\d)(\d{1,2})\s*(?:\+|plus)?\s*(?:(?:-|–|—|to)\s*(\d{1,2}))?\s*\+?\s*(?:\)\s*)?(?:years?|yrs?|yoe)\b",
     re.I)
 _OPTIONAL_RE = re.compile(
     r"prefer|nice[\s-]to[\s-]have|bonus|a\s+plus|desirable|good\s+to\s+have|added\s+advantage", re.I)
@@ -208,6 +296,19 @@ def _is_optional(text: str, m) -> bool:
     before = re.split(r"[.;•|]", text[max(0, m.start() - 40): m.start()])[-1]
     after = re.split(r"[.;,•|]", text[m.end(): m.end() + 30])[0]
     return bool(_OPTIONAL_RE.search(before) or _OPTIONAL_RE.search(after))
+
+
+def years_required_from_title(title: str):
+    """(low, high) if the title explicitly states years/YOE (e.g. 'Backend (5-7) YOE')."""
+    if not title:
+        return None
+    title = _WORD_RE.sub(lambda m: str(_NUM_WORDS[m.group(1).lower()]), title)
+    for m in _EXP_RE.finditer(title):
+        lo = int(m.group(1))
+        hi = int(m.group(2)) if m.group(2) else lo
+        if 0 <= lo <= 15 and hi >= lo:
+            return lo, hi
+    return None
 
 
 def years_required(text: str):
@@ -230,6 +331,21 @@ def years_required(text: str):
     return None
 
 
+def matches_java_stack(title: str, desc: str) -> tuple[bool, list[str]]:
+    """Stage 2 strict filter: job must genuinely target Java Backend or Java Full-Stack."""
+    combined = f"{title} {desc or ''}"
+    tags = [label for label, pat in STACK_TAG_PATTERNS if pat.search(combined)]
+    if JAVA_TITLE_REGEX.search(title):
+        return True, tags
+    if not desc:
+        return False, []
+    if JAVA_ECOSYSTEM_REGEX.search(desc):
+        return True, tags
+    if len(JAVA_WORD_REGEX.findall(desc)) >= 2 and BACKEND_SIGNAL_REGEX.search(desc):
+        return True, tags
+    return False, []
+
+
 # ---------- FILTER LOGIC ----------
 def matches_filters(job: dict) -> bool:
     title, loc = job["title"], job["location"]
@@ -237,9 +353,11 @@ def matches_filters(job: dict) -> bool:
         return False
     if JUNIOR_TITLE.search(title) or TOO_SENIOR_TITLE.search(title):
         return False
+    if NON_JAVA_LANG_TITLE.search(title) and not JAVA_TITLE_REGEX.search(title):
+        return False
     if LOCATION_REGEX.search(loc):
         return True
-    # Workday hides the real locations behind "N Locations"; searchText=India already narrowed it
+    # Workday hides the real locations behind "N Locations"; searchText already narrowed to Pune/India
     return job["id"].startswith("wd:") and bool(MULTI_LOCATION.match(loc.strip()))
 
 
@@ -261,11 +379,28 @@ def fetch_description(job: dict) -> str:
         r = wd_session.get(f"https://{m[1]}/wday/cxs/{m[2]}/{m[3]}{m[4]}", timeout=25)
         r.raise_for_status()
         return to_text((r.json().get("jobPostingInfo") or {}).get("jobDescription"))
+    if m[0] == "ohcm":
+        r = session.get(
+            f"https://{m[1]}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails",
+            params={"onlyData": "true", "finder": f'ById;Id="{m[3]}",siteNumber={m[2]}'},
+            timeout=20)
+        r.raise_for_status()
+        it = (r.json().get("items") or [{}])[0]
+        parts = [it.get(k) or "" for k in (
+            "ShortDescriptionStr", "ExternalDescriptionStr",
+            "ExternalQualificationsStr", "ExternalResponsibilitiesStr",
+        )]
+        return to_text(" ".join(parts))
+    if m[0] == "sf":
+        r = session.get(m[1], headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}, timeout=20)
+        r.raise_for_status()
+        return to_text(r.text)
     return ""
 
 
 def check_experience(job: dict):
-    """Returns (status, label). status: 'ok' | 'skip' | 'retry'."""
+    """Returns (status, label). status: 'ok' | 'skip' | 'retry' | 'defer'.
+    Also enforces strict Java Backend / Java Full-Stack verification on the job description."""
     desc = job.get("desc")
     if desc is None:
         try:
@@ -284,7 +419,11 @@ def check_experience(job: dict):
             print(f"::warning::description fetch failed for {job['company']} - {job['title']}: "
                   f"{type(e).__name__}")
             return "retry", ""  # leave unseen, try again next run (up to MAX_RETRIES)
-    rng = years_required(desc)
+    ok_java, stack_tags = matches_java_stack(job["title"], desc)
+    if not ok_java:
+        return "skip", ""
+    job["stack"] = stack_tags
+    rng = years_required_from_title(job["title"]) or years_required(desc)
     if rng is None:
         return ("ok", "not specified") if ALLOW_UNKNOWN else ("skip", "")
     lo, hi = rng
@@ -388,44 +527,242 @@ def fetch_smartrecruiters(slug, name):
 
 def fetch_workday(name, host, tenant, site):
     url = f"https://{host}/wday/cxs/{tenant}/{site}/jobs"
-    out, offset, total = [], 0, None
-    while offset < WORKDAY_MAX_JOBS:
-        r = None
-        for attempt in range(2):
-            time.sleep(WORKDAY_DELAY)  # be gentle: Workday rate-limits shared GitHub IPs
-            r = wd_session.post(url, json={"appliedFacets": {}, "limit": 20, "offset": offset,
-                                           "searchText": "India"}, timeout=25)
-            if r.status_code != 429:
+    out, seen_paths = [], set()
+    for term in ("Pune Java", "India Java"):
+        offset, total = 0, None
+        while offset < WORKDAY_MAX_JOBS:
+            r = None
+            for attempt in range(2):
+                time.sleep(WORKDAY_DELAY)  # be gentle: Workday rate-limits shared GitHub IPs
+                r = wd_session.post(url, json={"appliedFacets": {}, "limit": 20, "offset": offset,
+                                               "searchText": term}, timeout=25)
+                if r.status_code != 429:
+                    break
+                if attempt == 0:  # one bounded wait, then try once more
+                    try:
+                        wait = int(r.headers.get("Retry-After", ""))
+                    except ValueError:
+                        wait = 20
+                    time.sleep(min(wait, 30))
+            if r.status_code == 429:
+                if out:  # keep what we already read; the rest is picked up on a later run
+                    return out
+                raise RateLimited(f"{name}: Workday answered 429")
+            r.raise_for_status()
+            data = r.json()
+            postings = data.get("jobPostings", [])
+            if total is None:  # Workday only reports "total" reliably on the first page
+                total = data.get("total", 0)
+            for j in postings:
+                path = j.get("externalPath") or ""
+                if not path or path in seen_paths:
+                    continue
+                seen_paths.add(path)
+                out.append({
+                    "id": f"wd:{tenant}:{path}",
+                    "company": name,
+                    "title": j.get("title") or "",
+                    "location": j.get("locationsText") or "Unknown",
+                    "url": f"https://{host}/{site}{path}",
+                    "date": j.get("postedOn") or "",
+                    "meta": ("wd", host, tenant, site, path),
+                })
+            offset += 20
+            if not postings or offset >= total:
                 break
-            if attempt == 0:  # one bounded wait, then try once more
-                try:
-                    wait = int(r.headers.get("Retry-After", ""))
-                except ValueError:
-                    wait = 20
-                time.sleep(min(wait, 30))
-        if r.status_code == 429:
-            if out:  # keep what we already read; the rest is picked up on a later run
-                break
-            raise RateLimited(f"{name}: Workday answered 429")
+    return out
+
+
+def _normalize_remote_loc(loc: str) -> str:
+    loc = (loc or "").strip()
+    if loc and INDIA_ELIGIBLE_REMOTE.search(loc):
+        return f"Remote - India ({loc})"
+    return loc or "Unknown"
+
+
+def fetch_oracle_hcm(slug, name, host, site):
+    url = f"https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions"
+    out, seen_ids = [], set()
+    for offset in (0, 25, 50):
+        r = session.get(
+            url,
+            params={
+                "onlyData": "true",
+                "expand": "requisitionList.secondaryLocations",
+                "finder": f"findReqs;siteNumber={site},limit=25,offset={offset},keyword=Java,location=India",
+            },
+            timeout=20,
+        )
         r.raise_for_status()
-        data = r.json()
-        postings = data.get("jobPostings", [])
-        if total is None:  # Workday only reports "total" reliably on the first page
-            total = data.get("total", 0)
-        for j in postings:
-            path = j.get("externalPath") or ""
+        item = (r.json().get("items") or [{}])[0]
+        reqs = item.get("requisitionList") or []
+        total = item.get("TotalJobsCount") or 0
+        for j in reqs:
+            jid = str(j.get("Id") or "")
+            if not jid or jid in seen_ids:
+                continue
+            seen_ids.add(jid)
+            locs = [j.get("PrimaryLocation") or ""] + [
+                s.get("Name") or "" for s in (j.get("secondaryLocations") or [])
+            ]
+            loc_str = ", ".join(l for l in locs if l) or "India"
             out.append({
-                "id": f"wd:{tenant}:{path}",
+                "id": f"ohcm:{slug}:{jid}",
                 "company": name,
-                "title": j.get("title") or "",
-                "location": j.get("locationsText") or "Unknown",
-                "url": f"https://{host}/{site}{path}",
-                "date": j.get("postedOn") or "",
-                "meta": ("wd", host, tenant, site, path),
+                "title": j.get("Title") or "",
+                "location": loc_str,
+                "url": f"https://{host}/hcmUI/CandidateExperience/en/sites/{site}/job/{jid}",
+                "date": (j.get("PostedDate") or "")[:10],
+                "meta": ("ohcm", host, site, jid),
             })
-        offset += 20
-        if not postings or offset >= total:
+        if not reqs or offset + 25 >= total:
             break
+    return out
+
+
+_SF_LINK_RE_1 = re.compile(r'<a[^>]+href="([^"]+)"[^>]+class="jobTitle-link"[^>]*>([^<]+)</a>', re.I)
+_SF_LINK_RE_2 = re.compile(r'<a[^>]+class="jobTitle-link"[^>]+href="([^"]+)"[^>]*>([^<]+)</a>', re.I)
+
+
+def fetch_successfactors(slug, name, base_url):
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+    out, seen_hrefs = [], set()
+    for loc in ("Pune", "India"):
+        r = session.get(
+            f"{base_url}/search/",
+            params={"q": "Java", "locationsearch": loc},
+            headers=headers,
+            timeout=20,
+        )
+        r.raise_for_status()
+        matches = _SF_LINK_RE_1.findall(r.text) or _SF_LINK_RE_2.findall(r.text)
+        for href, raw_title in matches:
+            if href in seen_hrefs:
+                continue
+            seen_hrefs.add(href)
+            id_m = re.search(r"/(\d{5,})/?$", href)
+            jid = id_m.group(1) if id_m else href.strip("/")
+            full_url = href if href.startswith("http") else f"{base_url}{href}"
+            loc_label = "Pune, India" if loc == "Pune" or "pune" in href.lower() else "India"
+            out.append({
+                "id": f"sf:{slug}:{jid}",
+                "company": name,
+                "title": html.unescape(raw_title).strip(),
+                "location": loc_label,
+                "url": full_url,
+                "date": "",
+                "meta": ("sf", full_url),
+            })
+    return out
+
+
+def fetch_amazon():
+    out, seen_ids = [], set()
+    for offset in (0, 100):
+        r = session.get(
+            "https://www.amazon.jobs/en/search.json",
+            params={"base_query": "Java", "country": "IND", "result_limit": 100, "offset": offset},
+            timeout=20,
+        )
+        r.raise_for_status()
+        jobs = r.json().get("jobs") or []
+        for j in jobs:
+            jid = str(j.get("id_icims") or j.get("id") or "")
+            if not jid or jid in seen_ids:
+                continue
+            seen_ids.add(jid)
+            out.append({
+                "id": f"amz:{jid}",
+                "company": "Amazon",
+                "title": j.get("title") or "",
+                "location": j.get("normalized_location") or j.get("location") or "India",
+                "url": f"https://www.amazon.jobs{j.get('job_path') or ''}",
+                "date": j.get("posted_date") or "",
+                "desc": to_text(" ".join([
+                    j.get("description") or "",
+                    j.get("basic_qualifications") or "",
+                    j.get("preferred_qualifications") or "",
+                ])),
+            })
+        if len(jobs) < 100:
+            break
+    return out
+
+
+def fetch_atlassian():
+    r = session.get("https://www.atlassian.com/endpoint/careers/listings", timeout=20)
+    r.raise_for_status()
+    out = []
+    for j in r.json():
+        pjp = j.get("portalJobPost") or {}
+        out.append({
+            "id": f"atl:{j['id']}",
+            "company": "Atlassian",
+            "title": j.get("title") or "",
+            "location": ", ".join(j.get("locations") or []) or "Unknown",
+            "url": pjp.get("portalUrl") or j.get("applyUrl") or "",
+            "date": (pjp.get("updatedDate") or "")[:10],
+            "desc": to_text(" ".join([
+                j.get("overview") or "",
+                j.get("qualifications") or "",
+                j.get("responsibilities") or "",
+            ])),
+        })
+    return out
+
+
+def fetch_remotive():
+    r = session.get(
+        "https://remotive.com/api/remote-jobs",
+        params={"category": "software-dev", "search": "java"},
+        timeout=20,
+    )
+    r.raise_for_status()
+    return [{
+        "id": f"rmv:{j['id']}",
+        "company": j.get("company_name") or "Unknown",
+        "title": j.get("title") or "",
+        "location": _normalize_remote_loc(j.get("candidate_required_location") or ""),
+        "url": j.get("url") or "",
+        "date": (j.get("publication_date") or "")[:10],
+        "desc": to_text(j.get("description") or ""),
+    } for j in r.json().get("jobs") or []]
+
+
+def fetch_jobicy():
+    r = session.get(
+        "https://jobicy.com/api/v2/remote-jobs",
+        params={"tag": "java", "count": 50},
+        timeout=20,
+    )
+    r.raise_for_status()
+    return [{
+        "id": f"jbc:{j['id']}",
+        "company": j.get("companyName") or "Unknown",
+        "title": j.get("jobTitle") or "",
+        "location": _normalize_remote_loc(j.get("jobGeo") or ""),
+        "url": j.get("url") or "",
+        "date": (j.get("pubDate") or "")[:10],
+        "desc": to_text(j.get("jobDescription") or j.get("jobExcerpt") or ""),
+    } for j in r.json().get("jobs") or []]
+
+
+def fetch_remoteok():
+    r = session.get("https://remoteok.com/api", params={"tag": "java"}, timeout=20)
+    r.raise_for_status()
+    out = []
+    for j in r.json():
+        if not isinstance(j, dict) or not j.get("id") or not j.get("position"):
+            continue
+        out.append({
+            "id": f"rok:{j['id']}",
+            "company": j.get("company") or "Unknown",
+            "title": j.get("position") or "",
+            "location": _normalize_remote_loc(j.get("location") or ""),
+            "url": j.get("url") or "",
+            "date": (j.get("date") or "")[:10],
+            "desc": to_text(j.get("description") or ""),
+        })
     return out
 
 
@@ -460,6 +797,8 @@ def format_job(job: dict) -> str:
     lines = [f"<b>{e(job['company'])}</b>", e(job["title"]),
              f"Location: {e(loc_text)}",
              f"Experience: {e(job.get('exp', 'not specified'))}"]
+    if job.get("stack"):
+        lines.append(f"Stack: {e(', '.join(job['stack']))}")
     if job.get("match"):
         lines.append(f"Matched: {e(job['match'])}")
     if job.get("date"):
@@ -469,7 +808,8 @@ def format_job(job: dict) -> str:
 
 
 def group_pending(pending: list) -> list:
-    """Same role listed once per city -> one alert with all locations."""
+    """Same role listed once per city -> one alert with all locations.
+    Prioritizes Pune jobs first, then explicit Java/Spring titles."""
     groups = {}
     for j in pending:
         key = (j["company"], j["title"].strip().lower())
@@ -477,7 +817,13 @@ def group_pending(pending: list) -> list:
         g["ids"].append(j["id"])
         if j["location"] not in g["locations"]:
             g["locations"].append(j["location"])
-    return list(groups.values())
+    return sorted(
+        groups.values(),
+        key=lambda j: (
+            not any(PUNE_REGEX.search(l) for l in j["locations"]),
+            not JAVA_TITLE_REGEX.search(j["title"]),
+        ),
+    )
 
 
 # ---------- STATE ----------
@@ -524,8 +870,18 @@ def build_sources() -> list:
           for k, n in ASHBY.items()]
     s += [{"fn": fetch_smartrecruiters, "args": (k, n), "label": f"sr/{k}", "prefix": f"sr:{k}:"}
           for k, n in SMARTRECRUITERS.items()]
-    # "wd2/" (not "wd/"): Workday now reads up to 200 postings instead of 40, so each company is
-    # silently re-baselined once instead of flooding you with alerts for older postings.
+    s += [{"fn": fetch_oracle_hcm, "args": cfg, "label": f"ohcm/{cfg[0]}", "prefix": f"ohcm:{cfg[0]}:"}
+          for cfg in ORACLE_HCM]
+    s += [{"fn": fetch_successfactors, "args": cfg, "label": f"sf/{cfg[0]}", "prefix": f"sf:{cfg[0]}:"}
+          for cfg in SUCCESSFACTORS]
+    s += [
+        {"fn": fetch_amazon, "args": (), "label": "amz/amazon", "prefix": "amz:"},
+        {"fn": fetch_atlassian, "args": (), "label": "atl/atlassian", "prefix": "atl:"},
+        {"fn": fetch_remotive, "args": (), "label": "rmv/remotive", "prefix": "rmv:"},
+        {"fn": fetch_jobicy, "args": (), "label": "jbc/jobicy", "prefix": "jbc:"},
+        {"fn": fetch_remoteok, "args": (), "label": "rok/remoteok", "prefix": "rok:"},
+    ]
+    # "wd2/" (not "wd/"): Workday runs targeted Pune Java & India Java queries with round-robin batching.
     s += [{"fn": fetch_workday, "args": cfg, "label": f"wd2/{cfg[0]}", "prefix": f"wd:{cfg[2]}:"}
           for cfg in WORKDAY]
     return s
@@ -570,7 +926,7 @@ def main():
     wd_all = [s for s in sources if s["label"].startswith("wd2/")]
     others = [s for s in sources if not s["label"].startswith("wd2/")]
     wd_batch = sorted(wd_all, key=lambda s: last_fetched.get(s["label"], ""))[:WORKDAY_PER_RUN]
-    with ThreadPoolExecutor(max_workers=7) as ex:
+    with ThreadPoolExecutor(max_workers=10) as ex:
         wd_future = ex.submit(run_workday_batch, wd_batch, start + WORKDAY_BUDGET_SECONDS)
         results = list(ex.map(run_source, others))
         results += wd_future.result()
